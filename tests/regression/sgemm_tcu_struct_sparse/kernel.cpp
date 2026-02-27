@@ -1,0 +1,68 @@
+#include "common.h"
+#include <vx_spawn.h>
+#include <vx_tensor.h>
+#include <vx_intrinsics.h>
+
+namespace vt = vortex::tensor;
+using ctx = vt::wmma_context<NUM_THREADS, vt::ITYPE, vt::OTYPE>;
+
+void kernel_body(kernel_arg_t *__UNIFORM__ arg) {
+  auto pA = reinterpret_cast<ctx::input_t *>(arg->A_addr);
+  auto pB = reinterpret_cast<ctx::input_t *>(arg->B_addr);
+  auto pC = reinterpret_cast<ctx::output_t *>(arg->C_addr);
+  auto pMetaBase = reinterpret_cast<const float *>(arg->meta_addr);
+
+  uint32_t M = arg->M;
+  uint32_t N = arg->N;
+  uint32_t K = arg->K;
+
+  ctx::fragment_a   fragA;
+  ctx::fragment_b   fragB;
+  ctx::fragment_acc fragC;
+
+  uint32_t tile_row = blockIdx.y * ctx::tileM;
+  uint32_t tile_col = blockIdx.x * ctx::tileN;
+
+  ctx::fill_fragment(fragC, 0);
+
+  // Per-K-tile metadata reload
+  constexpr uint32_t rtl_i_ratio = 32 / vt::ITYPE::bits;
+  constexpr uint32_t meta_cols = (NUM_THREADS * 2 * rtl_i_ratio) / 32;
+  constexpr uint32_t per_k_tile_words = NUM_THREADS * meta_cols;
+  uint32_t num_k_tiles = K / ctx::tileK;
+  uint32_t tile_row_idx = blockIdx.y;
+
+  uint32_t stride_A = K / 2;
+  uint32_t cyc_start = csr_read(0xB00);
+  for (int i = 0; i < (int)K; i += (int)ctx::tileK) {
+    // Load metadata for this K-tile
+    uint32_t k_tile = i / ctx::tileK;
+    auto pMeta = pMetaBase + (tile_row_idx * num_k_tiles + k_tile) * per_k_tile_words;
+    ctx::load_metadata_sync(pMeta);
+
+    auto pTileA = pA + tile_row * stride_A + (i / 2);
+    ctx::load_matrix_sync<vt::row_major, true>(fragA, pTileA, stride_A);
+
+    if constexpr (vt::ITYPE::bits < 8) {
+      auto pTileB = pB + tile_col * K + i;
+      ctx::load_matrix_sync<vt::col_major, true>(fragB, pTileB, K);
+    } else {
+      auto pTileB = pB + i * N + tile_col;
+      ctx::load_matrix_sync<vt::row_major, true>(fragB, pTileB, N);
+    }
+
+    ctx::mma_sync<true>(fragC, fragA, fragB, fragC);
+  }
+  uint32_t cyc_end = csr_read(0xB00);
+  auto pCycles = reinterpret_cast<uint32_t*>(arg->tcu_cycles_addr);
+  uint32_t block_id = blockIdx.y * arg->grid_dim[0] + blockIdx.x;
+  pCycles[block_id] = cyc_end - cyc_start;
+
+  auto pTileC = pC + tile_row * N + tile_col;
+  ctx::store_matrix_sync(pTileC, fragC, N);
+}
+
+int main() {
+  auto arg = (kernel_arg_t *)csr_read(VX_CSR_MSCRATCH);
+  return vx_spawn_threads(2, arg->grid_dim, arg->block_dim, (vx_kernel_func_cb)kernel_body, arg);
+}
