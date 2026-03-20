@@ -40,6 +40,8 @@ public:
 
   void dcr_write(uint32_t addr, uint32_t value);
 
+  void set_sim_cta(uint32_t x, uint32_t y, uint32_t z);
+
 #ifdef VM_ENABLE
   void set_satp(uint64_t satp);
 #endif

@@ -70,10 +70,22 @@ class DCRS {
 public:
   void write(uint32_t addr, uint32_t value);
 
+  // Simx: per-CTA indices when replaying a multi-block grid (KMU-style); CSRs read these.
+  void set_sim_cta(uint32_t x, uint32_t y, uint32_t z) {
+    sim_cta_[0] = x;
+    sim_cta_[1] = y;
+    sim_cta_[2] = z;
+  }
+
+  uint32_t sim_cta(uint32_t dim) const { return sim_cta_.at(dim); }
+
   BaseDCRS base_dcrs;
 #ifdef EXT_DXA_ENABLE
   DxaDCRS dxa_dcrs;
 #endif
+
+private:
+  std::array<uint32_t, 3> sim_cta_{{0, 0, 0}};
 };
 
 }

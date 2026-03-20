@@ -219,10 +219,16 @@ module VX_scheduler import VX_gpu_pkg::*; #(
                 thread_masks[i][0] <= 1;
             end
         `else
-            // activate first warp as single-thread
+        `ifdef KMU_ENABLE
+            // KMU: leave warps inactive until cta_dispatch (see VX_cta_dispatch req_ready gating).
+            // Bootstrap wid0 + vx_start.S (no wspawn) runs crt0 single-lane before first
+            // dispatch and breaks multi-lane warp 0 in workgroup kernels (vecadd_v2).
+        `else
+            // activate first warp as single-thread (wspawn path in vx_start.S)
             warp_pcs[0]     <= from_fullPC(base_dcrs.startup_addr);
             active_warps[0] <= 1;
             thread_masks[0][0] <= 1;
+        `endif
         `endif
             is_single_warp  <= 1;
         end else begin

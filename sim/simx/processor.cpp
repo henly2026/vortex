@@ -168,6 +168,10 @@ void ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
   dcrs_.write(addr, value);
 }
 
+void ProcessorImpl::set_sim_cta(uint32_t x, uint32_t y, uint32_t z) {
+  dcrs_.set_sim_cta(x, y, z);
+}
+
 ProcessorImpl::PerfStats ProcessorImpl::perf_stats() const {
   ProcessorImpl::PerfStats perf;
   perf.mem_reads   = perf_mem_reads_;
@@ -219,6 +223,10 @@ int Processor::run() {
 
 void Processor::dcr_write(uint32_t addr, uint32_t value) {
   return impl_->dcr_write(addr, value);
+}
+
+void Processor::set_sim_cta(uint32_t x, uint32_t y, uint32_t z) {
+  impl_->set_sim_cta(x, y, z);
 }
 
 #ifdef VM_ENABLE

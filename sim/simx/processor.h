@@ -36,6 +36,8 @@ public:
   int run();
 
   void dcr_write(uint32_t addr, uint32_t value);
+
+  void set_sim_cta(uint32_t x, uint32_t y, uint32_t z);
 #ifdef VM_ENABLE
   bool is_satp_unset();
   uint8_t get_satp_mode();

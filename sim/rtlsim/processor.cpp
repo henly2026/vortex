@@ -31,6 +31,8 @@
 #include <vector>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include <dram_sim.h>
 #include <util.h>
@@ -147,6 +149,16 @@ public:
     // reset device
     this->reset();
 
+    // RTL reset clears configuration registers; re-apply every DCR write seen since open.
+    for (const auto& av : dcr_sequence_) {
+      device_->dcr_wr_valid = 1;
+      device_->dcr_wr_addr  = av.first;
+      device_->dcr_wr_data  = av.second;
+      this->tick();
+      device_->dcr_wr_valid = 0;
+      this->tick();
+    }
+
     // start
     device_->reset = 0;
     for (int b = 0; b < PLATFORM_MEMORY_NUM_BANKS; ++b) {
@@ -170,6 +182,7 @@ public:
   }
 
   void dcr_write(uint32_t addr, uint32_t value) {
+    dcr_sequence_.emplace_back(addr, value);
     device_->dcr_wr_valid = 1;
     device_->dcr_wr_addr  = addr;
     device_->dcr_wr_data  = value;
@@ -400,6 +413,8 @@ private:
   Vrtlsim_shim* device_;
 
   RAM* ram_;
+
+  std::vector<std::pair<uint32_t, uint32_t>> dcr_sequence_;
 
 #ifdef VCD_OUTPUT
   VerilatedVcdC *tfp_;

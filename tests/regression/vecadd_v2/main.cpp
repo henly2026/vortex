@@ -134,6 +134,13 @@ int main(int argc, char *argv[]) {
   std::cout << "data type: " << Comparator<TYPE>::type_str() << std::endl;
   std::cout << "buffer size: " << buf_size << " bytes" << std::endl;
 
+  const uint32_t block_size = 16;
+  kernel_arg.block_dim[0] = block_size;
+  kernel_arg.block_dim[1] = 1;
+  kernel_arg.block_dim[2] = 1;
+  kernel_arg.grid_dim[0] = (num_points + block_size - 1) / block_size;
+  kernel_arg.grid_dim[1] = 1;
+  kernel_arg.grid_dim[2] = 1;
   kernel_arg.num_points = num_points;
 
   // allocate device memory
@@ -176,9 +183,9 @@ int main(int argc, char *argv[]) {
   std::cout << "upload kernel argument" << std::endl;
   RT_CHECK(vx_upload_bytes(device, &kernel_arg, sizeof(kernel_arg_t), &args_buffer));
 
-  // start device
+  // start device: vx_start_wg loads block_dim[3]+grid_dim[3] from args when grid/block pointers are null (rtlsim/simx)
   std::cout << "start device" << std::endl;
-  RT_CHECK(vx_start_wg(device, krnl_buffer, args_buffer, 1, &num_points, nullptr, 0));
+  RT_CHECK(vx_start_wg(device, krnl_buffer, args_buffer, 1, nullptr, nullptr, 0));
 
   // wait for completion
   std::cout << "wait for completion" << std::endl;

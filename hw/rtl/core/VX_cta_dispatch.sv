@@ -25,8 +25,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*;
     typedef enum logic [0:0] { IDLE = 1'b0, DISPATCH = 1'b1 } state_t;
     state_t state;
 
-    // Only handshake with KMU when the machine is in non-reset IDLE state
-    assign kmu_bus_if.req_ready = (state == IDLE && ~reset);
+    // Handshake next CTA only when idle and no warps still running from the prior CTA.
+    // Otherwise KMU would re-dispatch onto live warps and corrupt multi-block grids.
+    assign kmu_bus_if.req_ready = (state == IDLE && ~reset && (active_warps == '0));
 
     // store some kernel info
     logic [31:0]                num_warps;
@@ -42,7 +43,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*;
         end
     endgenerate
 
-    logic cta_dispatch_valid;
+    logic cta_dispatch_valid_idle;
+    wire [`CLOG2(`NUM_WARPS)-1:0] cta_dispatch_wid_idle;
 
     // Find the first idle warp (active_warps[i] == 0)
     VX_find_first #(
@@ -52,14 +54,18 @@ module VX_cta_dispatch import VX_gpu_pkg::*;
     ) find_first_idle (
         .data_in        (warp_indices),
         .valid_in       (~active_warps), // invert to find first '0'
-        .data_out       (cta_dispatch_wid),
-        .valid_out      (cta_dispatch_valid)
+        .data_out       (cta_dispatch_wid_idle),
+        .valid_out      (cta_dispatch_valid_idle)
     );
 
     int warp_counter;
-    // Only dispatch when 1. in DISPATCH state and 2. there are slot in activate_warps and 3. there
-    //  are some warp to be disptached
-    assign dispatch_fire = (state == DISPATCH) && (cta_dispatch_valid) && (warp_counter < num_warps);
+    // First CTA warp reuses wid0 (bootstrap warp from scheduler reset). Otherwise find_first
+    // would skip the busy wid0 and strand it while launching the kernel on wid1+.
+    assign cta_dispatch_wid = (warp_counter == 0) ? '0 : cta_dispatch_wid_idle;
+    wire cta_dispatch_slot_ok = (warp_counter == 0) || cta_dispatch_valid_idle;
+    // Only dispatch when 1. in DISPATCH state and 2. there is a target warp slot and 3.
+    // warp_counter < num_warps
+    assign dispatch_fire = (state == DISPATCH) && cta_dispatch_slot_ok && (warp_counter < num_warps);
 
     // combinational logic to handle tmask, in this way, it is available when needed
     logic[`NUM_THREADS-1:0] tmask_n;

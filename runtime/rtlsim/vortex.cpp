@@ -212,26 +212,15 @@ public:
     this->dcr_write(VX_DCR_BASE_STARTUP_ARG0, args_addr & 0xffffffff);
     this->dcr_write(VX_DCR_BASE_STARTUP_ARG1, args_addr >> 32);
 
-    // read block and grid dimensions from kernel arguments
-    uint32_t block_dim[3] = {1, 1, 1};
-    uint32_t grid_dim[3] = {1, 1, 1};
-    if (args_addr != 0) {
-      // Read first 24 bytes of kernel arguments (block_dim[3] + grid_dim[3])
-      struct {
-        uint32_t block_dim[3];
-        uint32_t grid_dim[3];
-      } args_dims;
-      this->download(&args_dims, args_addr, sizeof(args_dims));
-      memcpy(block_dim, args_dims.block_dim, sizeof(block_dim));
-      memcpy(grid_dim, args_dims.grid_dim, sizeof(grid_dim));
-    }
-
-    this->dcr_write(VX_DCR_BASE_GRID_DIM0, grid_dim[0]);
-    this->dcr_write(VX_DCR_BASE_GRID_DIM1, grid_dim[1]);
-    this->dcr_write(VX_DCR_BASE_GRID_DIM2, grid_dim[2]);
-    this->dcr_write(VX_DCR_BASE_BLOCK_DIM0, block_dim[0]);
-    this->dcr_write(VX_DCR_BASE_BLOCK_DIM1, block_dim[1]);
-    this->dcr_write(VX_DCR_BASE_BLOCK_DIM2, block_dim[2]);
+    // vx_start does not read the args blob. Program a neutral 1×1×1 CTA so non-workgroup
+    // kernels (e.g. vecadd with KMU off) still see defined grid/block state.
+    this->dcr_write(VX_DCR_BASE_GRID_DIM0, 1);
+    this->dcr_write(VX_DCR_BASE_GRID_DIM1, 1);
+    this->dcr_write(VX_DCR_BASE_GRID_DIM2, 1);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM0, 1);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM1, 1);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM2, 1);
+    this->dcr_write(VX_DCR_BASE_LMEM_SIZE, 0);
 
     // start new run
     future_ = std::async(std::launch::async, [&]{
@@ -256,18 +245,30 @@ public:
     this->dcr_write(VX_DCR_BASE_STARTUP_ARG0, args_addr & 0xffffffff);
     this->dcr_write(VX_DCR_BASE_STARTUP_ARG1, args_addr >> 32);
 
-    if (dim > 0) {
-      this->dcr_write(VX_DCR_BASE_GRID_DIM0, grid_dim[0]);
-      this->dcr_write(VX_DCR_BASE_BLOCK_DIM0, block_dim[0]);
-      if (dim > 1) {
-        this->dcr_write(VX_DCR_BASE_GRID_DIM1, grid_dim[1]);
-        this->dcr_write(VX_DCR_BASE_BLOCK_DIM1, block_dim[1]);
-        if (dim > 2) {
-          this->dcr_write(VX_DCR_BASE_GRID_DIM2, grid_dim[2]);
-          this->dcr_write(VX_DCR_BASE_BLOCK_DIM2, block_dim[2]);
-        }
+    uint32_t g[3] = {1, 1, 1};
+    uint32_t b[3] = {1, 1, 1};
+    if (dim > 0 && grid_dim != nullptr && block_dim != nullptr) {
+      for (uint32_t i = 0; i < dim && i < 3; ++i) {
+        g[i] = grid_dim[i];
+        b[i] = block_dim[i];
+      }
+    } else if (args_addr != 0 && grid_dim == nullptr && block_dim == nullptr) {
+      // Workgroup layout: first 24 bytes of args are block_dim[3] then grid_dim[3]
+      struct {
+        uint32_t block_dim[3];
+        uint32_t grid_dim[3];
+      } args_dims;
+      if (this->download(&args_dims, args_addr, sizeof(args_dims)) == 0) {
+        memcpy(b, args_dims.block_dim, sizeof(b));
+        memcpy(g, args_dims.grid_dim, sizeof(g));
       }
     }
+    this->dcr_write(VX_DCR_BASE_GRID_DIM0, g[0]);
+    this->dcr_write(VX_DCR_BASE_GRID_DIM1, g[1]);
+    this->dcr_write(VX_DCR_BASE_GRID_DIM2, g[2]);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM0, b[0]);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM1, b[1]);
+    this->dcr_write(VX_DCR_BASE_BLOCK_DIM2, b[2]);
     this->dcr_write(VX_DCR_BASE_LMEM_SIZE, lmem_size);
 
     // start new run

@@ -118,6 +118,35 @@ void Emulator::reset() {
       active_warps_.set(i); // activate warp (i)
       warps_[i].tmask.set(0); // activate thread (0) or warp (i)
     }
+  #elif KMU_ENABLED
+    // KMU entry: vx_start.S does not wspawn; activate warps/threads for one CTA from DCR block dims.
+    {
+      uint32_t b0 = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM0);
+      uint32_t b1 = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM1);
+      uint32_t b2 = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM2);
+      if (b0 == 0)
+        b0 = 1;
+      if (b1 == 0)
+        b1 = 1;
+      if (b2 == 0)
+        b2 = 1;
+      uint32_t cta_threads = b0 * b1 * b2;
+      const uint32_t nt = arch_.num_threads();
+      const uint32_t nw = arch_.num_warps();
+      const uint32_t max_hw_threads = nw * nt;
+      if (cta_threads > max_hw_threads)
+        cta_threads = max_hw_threads;
+      const uint32_t active_w = (cta_threads + nt - 1) / nt;
+      for (uint32_t w = 0; w < active_w && w < nw; ++w) {
+        active_warps_.set(w);
+        warps_[w].tmask.reset();
+        const uint32_t base = w * nt;
+        const uint32_t nthr = (base + nt <= cta_threads) ? nt : (cta_threads - base);
+        for (uint32_t t = 0; t < nthr; ++t) {
+          warps_[w].tmask.set(t);
+        }
+      }
+    }
   #else
     // activate first warp as single-thread
     active_warps_.set(0);
@@ -548,6 +577,52 @@ Word Emulator::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_LOCAL_MEM_BASE: return arch_.local_mem_base();
   case VX_CSR_NUM_BARRIERS: return arch_.num_barriers();
   case VX_CSR_MSCRATCH:   return csr_mscratch_;
+
+  // Workgroup / CTA CSRs (DCR grid/block); KMU uses sim_cta from runtime CTA replay.
+  case VX_CSR_CTA_X: {
+#if KMU_ENABLED
+    return dcrs_.sim_cta(0);
+#else
+    const uint32_t nt = arch_.num_threads();
+    const uint32_t lane = wid * nt + tid;
+    uint32_t b = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM0);
+    if (b == 0)
+      b = 1;
+    return lane / b;
+#endif
+  }
+  case VX_CSR_CTA_Y:
+#if KMU_ENABLED
+    return dcrs_.sim_cta(1);
+#else
+    return 0;
+#endif
+  case VX_CSR_CTA_Z:
+#if KMU_ENABLED
+    return dcrs_.sim_cta(2);
+#else
+    return 0;
+#endif
+  case VX_CSR_BLOCK_DIM_X: {
+    uint32_t v = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM0);
+    return v ? v : 1u;
+  }
+  case VX_CSR_BLOCK_DIM_Y: {
+    uint32_t v = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM1);
+    return v ? v : 1u;
+  }
+  case VX_CSR_BLOCK_DIM_Z: {
+    uint32_t v = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM2);
+    return v ? v : 1u;
+  }
+  case VX_CSR_CTA_WARP_ID: {
+    const uint32_t nt = arch_.num_threads();
+    const uint32_t lane = wid * nt + tid;
+    uint32_t b = dcrs_.base_dcrs.read(VX_DCR_BASE_BLOCK_DIM0);
+    if (b == 0)
+      b = 1;
+    return (lane % b) / nt;
+  }
 
   CSR_READ_64(VX_CSR_MCYCLE, core_perf.cycles);
   CSR_READ_64(VX_CSR_MINSTRET, core_perf.instrs);
