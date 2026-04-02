@@ -41,6 +41,17 @@ _start:
   # call main program routine
   call  main
 
+  # In KMU mode, main runs on all dispatched threads. Only warp0/thread0 should
+  # run the full C runtime exit path; all others must quiesce to avoid deadlock.
+  csrr  t0, VX_CSR_WARP_ID
+  bnez  t0, 0f
+  csrr  t1, VX_CSR_THREAD_ID
+  beqz  t1, 1f
+0:
+  .insn r RISCV_CUSTOM0, 0, 0, x0, x0, x0  # tmc x0
+2:
+  j     2b
+1:
   # call exit routine
   tail  exit
 .size _start, .-_start
